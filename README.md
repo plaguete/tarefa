@@ -1,126 +1,83 @@
-Plataforma de Exercícios — Instruções de deploy (GitHub + Vercel + Neon)
+Tutorial centrado no Neon (criar tabelas e professor diretamente no painel)
 
-Este repositório contém a aplicação estática com todas as questões preservadas em `index.html`, mais um sistema simples de login para alunos e professor, e APIs para armazenar respostas em banco de dados Postgres (Neon) no Vercel.
+Resumo rápido
+- Este README explica, passo a passo e com comandos práticos, como criar o banco no Neon (Postgres), criar as tabelas manualmente no painel do Neon e inserir um usuário professor (com senha em hash). Em seguida mostra como configurar o Vercel para usar esse banco.
 
-IMPORTANTE: não altere `index.html`. Ele deve permanecer com todas as questões e todas as letras intactas.
+Por que usar o Neon diretamente?
+- Permite criar e inspecionar tabelas rapidamente sem executar endpoints; útil quando você quer controlar exatamente o schema ou quando prefere não usar `/api/init`.
 
-## 1) Preparar localmente
+1) Obter a connection string do Neon
+- Abra https://neon.tech → escolha seu projeto → vá em Connect / Credentials → copie a connection string (começa com `postgres://`).
 
-- Instale dependências:
+2) Criar tabelas no painel do Neon (Query Console)
+- Abra o Query Console do Neon e cole o SQL abaixo; depois execute:
 
-```bash
-npm install
+```sql
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  username TEXT UNIQUE NOT NULL,
+  password TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('student','teacher')),
+  created_at TIMESTAMP DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS responses (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  answers JSONB,
+  created_at TIMESTAMP DEFAULT now()
+);
 ```
 
-- Teste localmente com Vercel CLI (recomendado para testar funções):
+3) Gerar hash bcrypt da senha do professor (local)
+- No seu computador, na pasta do projeto, rode este comando para gerar um hash seguro (substitua `SENHA_DO_PROF`):
 
 ```bash
-npm install -g vercel
-vercel dev
+npm install bcryptjs
+node -e "const b=require('bcryptjs'); b.hash(process.argv[1]||'senha_forte',10,(e,h)=>{ if(e) throw e; console.log(h) });" 'SENHA_DO_PROF'
 ```
 
-## 2) Criar repositório no GitHub e enviar o código
+- O comando imprime um hash (começa com `$2a$...`). Copie esse hash.
 
-- Na sua máquina:
+4) Inserir o usuário professor no Neon (Query Console)
+- No Query Console cole e execute (substitua `<HASH>` e `professor` se quiser outro nome):
 
-```bash
-git init
-git add .
-git commit -m "initial commit: plataforma-exercicios"
-git branch -M main
-# Crie repo no GitHub e substitua a URL abaixo
-git remote add origin https://github.com/<seu-usuario>/<seu-repo>.git
-git push -u origin main
+```sql
+INSERT INTO users (username, password, role)
+VALUES ('professor', '<HASH>', 'teacher')
+ON CONFLICT (username) DO NOTHING;
 ```
 
-## 3) Criar banco no Neon
+5) Verificar se o professor existe
+- Rode no Query Console:
 
-1. Acesse https://neon.tech e crie um projeto / banco Postgres.
-2. Copie a connection string completa do Neon.
-3. Use essa string como `DATABASE_URL` no Vercel.
-
-## 4) Configurar o projeto no Vercel
-
-- Acesse https://vercel.com e clique em “New Project”.
-- Importe o repositório GitHub que você criou.
-- O Vercel detecta a pasta `api/` e cria as serverless functions automaticamente.
-
-### Variáveis de ambiente essenciais
-
-Adicione em `Project Settings > Environment Variables`:
-
-- `DATABASE_URL` — string de conexão do Neon.
-- `JWT_SECRET` — segredo para tokens JWT (use algo forte).
-- `INIT_SECRET` — segredo temporário para executar `/api/init`.
-- `PROFESSOR_USERNAME` — usuário inicial do professor (opcional).
-- `PROFESSOR_PASSWORD` — senha inicial do professor (opcional).
-
-> Nunca comite essas variáveis em um arquivo público.
-
-## 5) Criar o arquivo `vercel.json`
-
-Este projeto já inclui um `vercel.json` de exemplo na raiz para definir rotas e builds.
-Ele garante que:
-
-- `/api/*` seja tratado como função Node.
-- A página principal sirva `index.html`.
-
-## 6) Inicializar o banco de dados (uma vez apenas)
-
-Depois do primeiro deploy, execute:
-
-```bash
-curl -X POST "https://<seu-projeto>.vercel.app/api/init" -H "x-init-secret: ${INIT_SECRET}"
+```sql
+SELECT * FROM users WHERE role='teacher';
+SELECT count(*) FROM responses;
 ```
 
-ou com query string:
+6) Configurar `DATABASE_URL` no Vercel
+- No Vercel: Project → Settings → Environment Variables.
+- Crie a variável `DATABASE_URL` e cole a connection string do Neon.
+- Crie também `JWT_SECRET` e `INIT_SECRET` (use `openssl rand -hex 32` para gerar valores seguros).
+
+7) Testar login e endpoints
+- Fazer login com a senha real (não o hash):
 
 ```bash
-curl -X POST "https://<seu-projeto>.vercel.app/api/init?secret=${INIT_SECRET}"
-```
-
-Se estiver tudo certo, o endpoint criará as tabelas `users` e `responses` e criará o professor se as variáveis estiverem definidas.
-
-## 7) Como usar a aplicação
-
-- `GET /` → mostra o `index.html` com todas as questões intactas.
-- `login.html` → permite login de aluno ou professor.
-- `student.html` → mostra as questões em um iframe e exibe um formulário de respostas.
-- `teacher.html` → exibe as respostas recebidas e um gráfico simples.
-
-### Comportamento esperado
-
-- Aluno pode entrar com login ou usar convidado.
-- Cada aluno tem seu próprio login se fizer cadastro via `/api/login`.
-- Professor usa login separado e acessa `teacher.html`.
-- Respostas são salvas no banco Neon usando `/api/submit`.
-
-## 8) Endpoints da API
-
-- `POST /api/login`
-  - Body: `{ "username":"...", "password":"...", "role":"student|teacher" }`
-  - Retorna: `{ "token": "...", "role": "student"|"teacher" }`
-
-- `POST /api/submit`
-  - Body: `{ "answers": { "q1": "...", ..., "q45": "..." } }`
-  - Se autenticado, associa a resposta ao usuário.
-  - Se não autenticado, cria um usuário guest e salva a resposta.
-
-- `GET /api/responses`
-  - Requer header `Authorization: Bearer <token>` de professor.
-  - Retorna as respostas enviadas pelos alunos.
-
-## 9) Testes úteis
-
-- Login de aluno:
-
-```bash
-curl -X POST "https://<seu-projeto>.vercel.app/api/login" \
+curl -s -X POST "https://<seu-projeto>.vercel.app/api/login" \
   -H "Content-Type: application/json" \
-  -d '{"username":"aluno1","password":"senha","role":"student"}'
+  -d '{"username":"professor","password":"SENHA_DO_PROF","role":"teacher"}'
 ```
 
-- Enviar respostas:
+- Se o login estiver correto, a resposta conterá `{ token, role }`. Use o token para listar respostas:
+
+```bash
+curl -H "Authorization: Bearer <TOKEN_PROF>" "https://<seu-projeto>.vercel.app/api/responses"
+```
+
+8) Testar envio de respostas (Aluno)
+- Na `student.html` preencha o formulário e envie, ou teste com `curl`:
 
 ```bash
 curl -X POST "https://<seu-projeto>.vercel.app/api/submit" \
@@ -128,25 +85,41 @@ curl -X POST "https://<seu-projeto>.vercel.app/api/submit" \
   -d '{"answers":{"q1":"resposta exemplo"}}'
 ```
 
-- Buscar respostas como professor:
+9) Rodar localmente (opcional)
+- Para desenvolvimento use `npx vercel dev` (não precisa de instalação global):
 
 ```bash
-curl -H "Authorization: Bearer <TOKEN_PROF>" "https://<seu-projeto>.vercel.app/api/responses"
+npx vercel dev
 ```
 
-## 10) Boas práticas de segurança
+- Para `vercel dev` carregar variáveis locais crie `.env` na raiz (NÃO COMITAR) com:
 
-- Nunca publique `DATABASE_URL`, `JWT_SECRET`, `INIT_SECRET` ou senhas reais.
-- Use `JWT_SECRET` e `INIT_SECRET` com comprimento e entropia suficientes.
-- Não altere `index.html`; mantenha todas as questões exatamente como estão.
-- Adicione `node_modules/` e `.env` no `.gitignore`.
+```
+DATABASE_URL=postgres://<user>:<pass>@<host>/<db>
+JWT_SECRET=<seu_jwt_secret>
+INIT_SECRET=<seu_init_secret>
+PROFESSOR_USERNAME=prof
+PROFESSOR_PASSWORD=senha_forte
+```
 
-## 11) Como testar localmente
+10) Alterar o schema (quando necessário)
+- Para mudanças pequenas (ex.: adicionar coluna) use o Query Console e rode `ALTER TABLE`.
+- Exemplo para adicionar coluna `score`:
 
-- Instale dependências com `npm install`.
-- Use `vercel dev` na raiz do projeto.
-- Se quiser, exporte variáveis de ambiente locais para um `.env` e mantenha-o fora do git.
+```sql
+ALTER TABLE responses ADD COLUMN score integer;
+```
 
----
+11) Segurança
+- Não exponha `DATABASE_URL`, `JWT_SECRET` ou `INIT_SECRET`.
+- Nunca grave senhas em texto puro no banco; sempre grave o hash (bcrypt).
 
-Se você quiser, posso também gerar um fluxo de deploy automático no GitHub Actions ou um arquivo `.env.example` para o ambiente local.
+Perguntas comuns
+- Preciso rodar `/api/init`? Não, se você criou as tabelas manualmente no Neon não precisa usar `/api/init`.
+- Como criar professor depois? Gere hash e rode o `INSERT` no Query Console.
+- Onde vejo as respostas? Use o Query Console: `SELECT * FROM responses;`.
+
+Quer que eu:
+- gere o comando pronto para colar no Neon (com o hash já inserido), ou
+- rode `npx vercel dev` aqui para testar localmente? Diga qual prefere.
+
