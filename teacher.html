@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Professor — Respostas dos Alunos</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-50 min-h-screen">
+  <header class="bg-white shadow p-4">
+    <div class="max-w-6xl mx-auto flex justify-between items-center">
+      <h1 class="font-bold">Área do Professor</h1>
+      <div>
+        <button id="logout" class="text-sm text-red-600">Sair</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto p-4">
+    <section class="bg-white p-4 rounded shadow mb-4">
+      <h2 class="font-semibold">Respostas Recebidas</h2>
+      <div id="loader" class="text-sm text-slate-600">Carregando...</div>
+      <div id="responses" class="mt-3 overflow-auto"></div>
+    </section>
+
+    <section class="bg-white p-4 rounded shadow">
+      <h2 class="font-semibold">Infográfico de Desempenho</h2>
+      <canvas id="chart" height="120"></canvas>
+    </section>
+  </main>
+
+  <script>
+    const token = localStorage.getItem('token');
+    if(!token) window.location = '/login.html';
+    document.getElementById('logout').addEventListener('click', ()=>{ localStorage.removeItem('token'); localStorage.removeItem('role'); window.location='/login.html' });
+
+    async function fetchJson(url){
+      const res = await fetch(url, {headers: { 'Authorization': `Bearer ${token}` }});
+      return res.json();
+    }
+
+    (async ()=>{
+      try{
+        const data = await fetchJson('/api/responses');
+        document.getElementById('loader').style.display='none';
+        if(data.error){ document.getElementById('responses').textContent = data.error; return }
+        const table = document.createElement('div');
+        table.innerHTML = `<table class="w-full text-sm border-collapse"><thead><tr class="text-left"><th class="border-b py-2">Aluno</th><th class="border-b py-2">Enviado em</th><th class="border-b py-2">Resumo</th></tr></thead><tbody></tbody></table>`;
+        const tbody = table.querySelector('tbody');
+        const counts = [];
+        data.forEach(r=>{
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td class="py-2 align-top border-b">${r.username}</td><td class="py-2 align-top border-b">${new Date(r.created_at).toLocaleString()}</td><td class="py-2 align-top border-b">${Object.keys(r.answers||{}).slice(0,5).map(k=>`<strong>${k}:</strong> ${((r.answers||{})[k]||'').slice(0,60)}`).join('<br>')}${Object.keys(r.answers||{}).length>5?'<br>...':''}</td>`;
+          tbody.appendChild(tr);
+          counts.push({user: r.username, size: Object.keys(r.answers||{}).length});
+        });
+        document.getElementById('responses').appendChild(table);
+
+        // Chart: number of answered fields per student
+        const ctx = document.getElementById('chart').getContext('2d');
+        new Chart(ctx, { type: 'bar', data: { labels: counts.map(c=>c.user), datasets:[{label:'Nº de respostas preenchidas', data: counts.map(c=>c.size), backgroundColor:'#3b82f6'}] }, options:{responsive:true, scales:{y:{beginAtZero:true}}} });
+
+      }catch(err){ document.getElementById('loader').textContent = err.message }
+    })();
+  </script>
+</body>
+</html>

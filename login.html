@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Login - Plataforma de Exercícios</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 min-h-screen flex items-center justify-center">
+  <div class="w-full max-w-md bg-white p-8 rounded shadow">
+    <h1 class="text-2xl font-bold mb-4">Acesse sua conta</h1>
+    <form id="loginForm" class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium">Usuário</label>
+        <input id="username" required class="mt-1 w-full border rounded px-3 py-2" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium">Senha</label>
+        <input id="password" type="password" required class="mt-1 w-full border rounded px-3 py-2" />
+      </div>
+      <div>
+        <label class="inline-flex items-center"><input type="radio" name="role" value="student" checked class="mr-2">Aluno</label>
+        <label class="inline-flex items-center ml-4"><input type="radio" name="role" value="teacher" class="mr-2">Professor</label>
+      </div>
+      <div class="flex justify-between items-center">
+        <button type="submit" class="bg-brand-700 text-white px-4 py-2 rounded">Entrar</button>
+        <a href="/student.html" class="text-sm text-slate-600 hover:underline">Entrar como convidado (Aluno)</a>
+      </div>
+    </form>
+    <p id="msg" class="text-sm text-red-600 mt-3"></p>
+  </div>
+
+  <script>
+    async function postJson(url, body){
+      const res = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      return res.json();
+    }
+    document.getElementById('loginForm').addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      const username = document.getElementById('username').value.trim();
+      const password = document.getElementById('password').value;
+      const role = document.querySelector('input[name=role]:checked').value;
+      try{
+        const r = await postJson('/api/login', {username, password, role});
+        if(r.token){
+          localStorage.setItem('token', r.token);
+          localStorage.setItem('role', r.role);
+          if(r.role === 'teacher') window.location = '/teacher.html';
+          else window.location = '/student.html';
+        } else {
+          document.getElementById('msg').textContent = r.error || 'Erro no login';
+        }
+      }catch(err){ document.getElementById('msg').textContent = err.message }
+    })
+  </script>
+</body>
+</html>
